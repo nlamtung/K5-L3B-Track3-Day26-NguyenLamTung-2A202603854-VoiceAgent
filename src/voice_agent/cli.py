@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 from .config import PROJECT_ROOT, ConfigError, load_config
 from .evaluation import accuracy, load_cases, run_eval
 from .knowledge import KnowledgeBase
+from .latency import extract_latencies, summarize_latencies
 from .tools import search_knowledge
 
 EVAL_PATH = PROJECT_ROOT / "eval" / "questions.json"
@@ -189,6 +192,33 @@ def submission_checks() -> list[tuple[str, bool, str]]:
     return checks
 
 
+def cmd_latency(args: argparse.Namespace) -> int:
+    paths: list[Path] = []
+    for raw in args.paths:
+        matched = sorted(glob.glob(raw))
+        if matched:
+            paths.extend(Path(m) for m in matched)
+        else:
+            p = Path(raw)
+            if p.is_file():
+                paths.append(p)
+    if not paths:
+        print("✗ Không tìm thấy file transcript nào khớp đường dẫn.")
+        return 1
+    latencies = extract_latencies(paths)
+    summary = summarize_latencies(latencies)
+    if summary is None:
+        print(f"✗ Không có dữ liệu latency_s trong {len(paths)} file.")
+        return 1
+    print(f"File đã đọc : {len(paths)}")
+    print(f"Số lượt đo  : {summary.count}")
+    print(f"Trung bình  : {summary.mean:.3f}s")
+    print(f"Trung vị p50: {summary.p50:.3f}s")
+    print(f"Phân vị p90 : {summary.p90:.3f}s")
+    print(f"Min / Max   : {summary.min_val:.3f}s / {summary.max_val:.3f}s")
+    return 0
+
+
 def cmd_submission_check(args: argparse.Namespace) -> int:
     checks = submission_checks()
     for name, ok, detail in checks:
@@ -218,6 +248,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--host", default="localhost")
     run.add_argument("--port", type=int, default=7860)
     run.set_defaults(func=cmd_run)
+
+    lat = sub.add_parser("latency", help="Tính latency trung bình và p90 từ transcript JSONL")
+    lat.add_argument("paths", nargs="+", help="Đường dẫn hoặc glob tới logs/transcript-*.jsonl")
+    lat.set_defaults(func=cmd_latency)
 
     sub.add_parser("submission-check", help="Checklist trước khi nộp bài").set_defaults(
         func=cmd_submission_check
